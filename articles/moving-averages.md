@@ -1,0 +1,388 @@
+# Moving Averages for Trend Analysis
+
+## Moving Averages
+
+A moving average smooths a series by averaging nearby observations,
+which strips out the random fluctuations and leaves the trend.
+
+### Simple example
+
+``` r
+
+library(trendseries)
+library(dplyr)
+```
+
+The plots use
+[`theme_ekio()`](https://viniciusoike.github.io/ekioplot/reference/theme_ekio.html)
+and colors from
+[`ekio_pal()`](https://viniciusoike.github.io/ekioplot/reference/ekio_pal.html).
+
+``` r
+
+library(ggplot2)
+library(ekioplot)
+
+series_palette <- unname(c(
+  ekio_pal("blue")["700"],
+  ekio_pal("blue")["400"],
+  ekio_pal("teal")["600"]
+))
+highlight_gold <- unname(ekio_pal("gold")["light"])
+highlight_orange <- unname(ekio_pal("orange")["400"])
+article_palette <- c(series_palette, highlight_gold, highlight_orange)
+
+article_theme <- theme_ekio(background = "white") +
+  theme(
+    legend.position = "bottom",
+    axis.title.x = element_blank(),
+    palette.colour.discrete = article_palette,
+    palette.fill.discrete = article_palette
+  )
+```
+
+Let’s start with vehicle production data. This series is packaged with
+`trendseries` and shows the amount of vehicles produced in Brazil per
+month.
+
+``` r
+
+# Using the 'vehicles' dataset (ships with trendseries)
+vehicles_recent <- vehicles |>
+  # Only use data after 2018
+  filter(date >= as.Date("2018-01-01"))
+
+ggplot(vehicles_recent, aes(date, production)) +
+  geom_line(lwd = 0.7) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/vehicles-plot-1.png)
+
+Applying
+[`augment_trends()`](https://viniciusoike.github.io/trendseries/reference/augment_trends.md)
+to the `vehicles` dataset creates a new column called `trend_ma`.
+
+``` r
+
+# Apply a moving average trend
+vehicles_trend <- augment_trends(
+  vehicles_recent,
+  value_col = "production",
+  methods = "ma",
+  window = 12
+)
+
+
+vehicles_trend
+#> # A tibble: 96 × 3
+#>    date       production trend_ma
+#>    <date>          <dbl>    <dbl>
+#>  1 2018-01-01     206675      NA 
+#>  2 2018-02-01     204831      NA 
+#>  3 2018-03-01     250423      NA 
+#>  4 2018-04-01     263490      NA 
+#>  5 2018-05-01     236388      NA 
+#>  6 2018-06-01     240714      NA 
+#>  7 2018-07-01     239856  240386.
+#>  8 2018-08-01     274312  240879.
+#>  9 2018-09-01     226447  240348.
+#> 10 2018-10-01     264434  238350.
+#> # ℹ 86 more rows
+```
+
+We can visualize this trend using `ggplot2`.
+
+``` r
+
+ggplot(vehicles_trend, aes(date)) +
+  geom_line(aes(y = production, color = "Original"), lwd = 0.6, alpha = 0.8) +
+  geom_line(aes(y = trend_ma, color = "Trend: 12-month MA"), lwd = 0.7) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "Vehicle Production: Simple Moving Average",
+    y = "Vehicles produced",
+    color = NULL
+  ) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-4-1.png)
+
+The `augment_trends` function accepts a vector of values for `window`.
+Each window size produces its own column: `trend_ma_3`, `trend_ma_6`,
+`trend_ma_12`, `trend_ma_24`.
+
+``` r
+
+# Apply different window sizes
+windows_to_test <- c(3, 6, 12, 24)
+
+vehicles_trend <- vehicles_recent |>
+  augment_trends(
+    value_col = "production",
+    methods = "ma",
+    window = windows_to_test
+  )
+
+vehicles_trend
+#> # A tibble: 96 × 6
+#>    date       production trend_ma_3 trend_ma_6 trend_ma_12 trend_ma_24
+#>    <date>          <dbl>      <dbl>      <dbl>       <dbl>       <dbl>
+#>  1 2018-01-01     206675        NA         NA          NA           NA
+#>  2 2018-02-01     204831    220643         NA          NA           NA
+#>  3 2018-03-01     250423    239581.        NA          NA           NA
+#>  4 2018-04-01     263490    250100.    236519.         NA           NA
+#>  5 2018-05-01     236388    246864     245074.         NA           NA
+#>  6 2018-06-01     240714    238986     248866.         NA           NA
+#>  7 2018-07-01     239856    251627.    246946.     240386.          NA
+#>  8 2018-08-01     274312    246872.    247288.     240879.          NA
+#>  9 2018-09-01     226447    255064.    247309.     240348.          NA
+#> 10 2018-10-01     264434    243476     244254.     238350.          NA
+#> # ℹ 86 more rows
+```
+
+For plots with more series, reshaping the data to a “tidy” long format
+is more convenient.
+
+``` r
+
+# Prepare for plotting
+plot_data <- vehicles_trend |>
+  pivot_longer(
+    cols = c(production, starts_with("trend_ma")),
+    names_to = "method",
+    values_to = "value"
+  ) |>
+  mutate(
+    method = factor(
+      method,
+      levels = c("production", paste0("trend_ma_", c(3, 6, 12, 24))),
+      labels = c(
+        "Original",
+        "3-month MA",
+        "6-month MA",
+        "12-month MA",
+        "24-month MA"
+      )
+    )
+  )
+```
+
+``` r
+
+ggplot() +
+  geom_line(
+    data = vehicles_trend,
+    aes(date, production),
+    color = series_palette[[1]],
+    alpha = 0.5,
+    lwd = 0.7,
+    layout = "fixed"
+  ) +
+  geom_line(
+    data = subset(plot_data, method != "Original"),
+    aes(date, value, color = method),
+    lwd = 0.7
+  ) +
+  facet_wrap(vars(method)) +
+  labs(
+    title = "Effect of Window Size on Moving Average",
+    subtitle = "Larger windows = smoother trends, but slower to react",
+    x = NULL,
+    y = NULL,
+    color = NULL
+  ) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-6-1.png)
+
+Notice how the 24-month MA is very smooth but lags behind changes, while
+the 3-month MA tracks the data closely but still shows some fluctuation.
+
+`augment_trends` supports different alignments via the `align`
+parameter.
+
+``` r
+
+vehicles_trend <- augment_trends(
+  vehicles_recent,
+  value_col = "production",
+  methods = "ma",
+  window = 12,
+  align = "right"
+)
+```
+
+``` r
+
+ggplot(vehicles_trend, aes(date)) +
+  geom_line(aes(y = production, color = "Original"), lwd = 0.6, alpha = 0.8) +
+  geom_line(aes(y = trend_ma, color = "Trend: 12-month MA"), lwd = 0.7) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    x = NULL,
+    y = NULL,
+    title = "Vehicle Production: Simple Moving Average"
+  ) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-8-1.png)
+
+### Grouped series
+
+The `augment_trends` function accepts a `group_cols` argument to apply
+methods to each group independently. The data must be in “tidy” long
+format. Here we use the `transit_london_monthly` dataset, which
+aggregates TfL’s reported journey counts by Bus and Tube.
+
+``` r
+
+transit <- transit_london_monthly
+
+ggplot(transit, aes(date_month, journey_monthly, color = transit_mode)) +
+  geom_line(lwd = 0.7) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_comma(scale = 1e-6)) +
+  labs(
+    y = "Journeys (million)",
+    title = "TfL journey counts in London",
+    subtitle = "Monthly journey counts averaged across London's transit systems",
+    color = NULL
+  ) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-9-1.png)
+
+``` r
+
+transit_trends <- augment_trends(
+  transit,
+  date_col = "date_month",
+  value_col = "journey_monthly",
+  group_cols = "transit_mode",
+  methods = "ma",
+  window = 12
+)
+```
+
+``` r
+
+ggplot(transit_trends, aes(date_month, color = transit_mode)) +
+  geom_line(aes(y = journey_monthly), lwd = 0.7, alpha = 0.8) +
+  geom_line(aes(y = trend_ma), lwd = 0.7) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_comma(scale = 1e-6)) +
+  labs(
+    x = NULL,
+    y = "Journeys (million)",
+    title = "Grouped series trends",
+    subtitle = "Monthly TfL journey counts by mode",
+    color = NULL
+  ) +
+  article_theme
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-11-1.png)
+
+### Related methods
+
+The `methods` argument selects other window-based smoothers.
+
+1.  Moving median `methods = "median"`.
+2.  Weighted moving average `methods = "wma"`.
+3.  Exponentially weighted moving average `methods = "ewma"`.
+4.  Spencer moving average `methods = "spencer"`.
+5.  Henderson moving average `methods = "henderson"`.
+6.  Triangular moving average `methods = "triangular"`.
+
+These different methods can be combined in a single call to
+[`augment_trends()`](https://viniciusoike.github.io/trendseries/reference/augment_trends.md).
+
+``` r
+
+transit_trends <- augment_trends(
+  transit,
+  date_col = "date_month",
+  value_col = "journey_monthly",
+  group_cols = "transit_mode",
+  methods = c("ma", "median", "spencer")
+)
+```
+
+As with multiple windows, `augment_trends` creates a new column for each
+method.
+
+``` r
+
+glimpse(transit_trends)
+#> Rows: 168
+#> Columns: 6
+#> $ date_month      <date> 2019-01-01, 2019-02-01, 2019-03-01, 2019-04-01, 2019-…
+#> $ transit_mode    <chr> "bus", "bus", "bus", "bus", "bus", "bus", "bus", "bus"…
+#> $ journey_monthly <dbl> 155713000, 150361000, 171440000, 155185000, 167923000,…
+#> $ trend_ma        <dbl> NA, NA, NA, NA, NA, NA, 161553000, 161880208, 15935354…
+#> $ trend_median    <dbl> 155713000, 155713000, 155713000, 165672000, 167075000,…
+#> $ trend_spencer   <dbl> 155453484, 158189068, 160595589, 162514135, 163487621,…
+```
+
+Finally, we can visualize these different trends.
+
+``` r
+
+transit_trends_long <- transit_trends |>
+  pivot_longer(
+    cols = c(starts_with("trend_")),
+    names_to = "method",
+    names_repair = "unique"
+  ) |>
+  mutate(
+    method = factor(
+      method,
+      levels = c(
+        "trend_ma",
+        "trend_median",
+        "trend_spencer"
+      ),
+      labels = c(
+        "12-month MA",
+        "5-month median",
+        "15-term Spencer"
+      )
+    )
+  )
+
+ggplot() +
+  geom_line(
+    data = transit_trends,
+    aes(date_month, journey_monthly),
+    lwd = 0.5,
+    alpha = 0.8
+  ) +
+  geom_line(
+    data = transit_trends_long,
+    aes(date_month, value, color = method),
+    lwd = 0.7
+  ) +
+  facet_wrap(vars(transit_mode, method), ncol = 3) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = scales::label_comma(scale = 1e-6)) +
+  labs(
+    x = NULL,
+    y = "Journeys (million)",
+    title = "Grouped series trends",
+    subtitle = "Monthly journey counts averaged across London's transit systems",
+    color = NULL
+  ) +
+  article_theme +
+  theme(
+    axis.text.x = element_text(angle = 90)
+  )
+```
+
+![](moving-averages_files/figure-html/unnamed-chunk-14-1.png)
